@@ -9,7 +9,7 @@ The image is meant to run alongside other containers whose data lives in volumes
 - **Restore on first run.** If a directory has never been managed by this container and the remote repository already has snapshots, the directory is wiped and the latest snapshot is restored and verified. A fresh host (or a rebuilt server) gets its data back without any manual steps.
 - **Back up on every run.** Each directory is backed up to its own restic repository. The repository is created automatically if it does not exist yet.
 - **Apply retention.** Old snapshots are forgotten and the repository is pruned according to a time-based retention policy.
-- **Report health.** A Docker `HEALTHCHECK` and an optional push URL (for example [Uptime Kuma](https://github.com/louislam/uptime-kuma) or [Healthchecks.io](https://healthchecks.io/)) show whether the most recent backups succeeded.
+- **Report health.** A Docker `HEALTHCHECK` shows whether the most recent backups succeeded. An optional push URL (for example [Uptime Kuma](https://github.com/louislam/uptime-kuma) or [Healthchecks.io](https://healthchecks.io/)) is pinged after every pass, so it shows that the container is running, but not whether each backup succeeded.
 
 ## Images
 
@@ -26,7 +26,9 @@ The container treats **every subdirectory of its working directory** as a separa
 
 The default working directory is `/data`. To use a different parent, set `working_dir:` in Compose or `-w` with `docker run`.
 
-The subdirectory name is used in environment variable names, so it may only contain letters, digits, and underscores (for example `app_db`, not `app-db`).
+The subdirectory name is used in environment variable names, so it must start with a letter or underscore and contain only letters, digits, and underscores (for example `app_db`, not `app-db` or `2fa`). The container refuses to start if any subdirectory has an invalid name.
+
+Each directory must contain at least one file besides the `.restic_repo` marker, which is excluded from backups. Restic refuses to save an empty snapshot, so an empty directory fails on every pass until something is written to it.
 
 ### Docker Compose example
 
@@ -58,7 +60,7 @@ Each directory under `/data` (`app` and `db` here) needs its own `RESTIC_REPOSIT
 
 ### One-shot restore before other services start
 
-With the default `INTERVAL=-1`, the container runs one restore/backup pass and exits. You can use this to make sure data is restored before your application starts:
+With the default `INTERVAL=-1`, the container runs one restore/backup pass and exits. It exits with `0` only if every directory succeeded, and with `1` if any directory failed. You can use this to make sure data is restored before your application starts:
 
 ```yaml
 services:
@@ -78,6 +80,8 @@ services:
       - app-data:/var/lib/app
 ```
 
+If the restore fails, `restore` exits with `1` and `app` does not start. A brand-new, empty volume also fails, because empty directories cannot be backed up (see [Directory layout](#directory-layout)).
+
 ## Configuration
 
 ### Global environment variables
@@ -87,7 +91,7 @@ services:
 | `AWS_ACCESS_KEY_ID` | — | **Required.** Access key for the S3-compatible bucket. |
 | `AWS_SECRET_ACCESS_KEY` | — | **Required.** Secret key for the S3-compatible bucket. |
 | `INTERVAL` | `-1` | Seconds to sleep between passes. `-1` runs a single pass and exits. |
-| `PUSH_URL` | — | URL called with `curl` after each pass. `&time=<milliseconds>` is appended, so the URL must already contain a query string (`?...`). |
+| `PUSH_URL` | — | URL called with `curl` after each pass, whether or not every directory succeeded. `&time=<milliseconds>` (the pass duration) is appended, so the URL must already contain a query string (`?...`). |
 | `RESTIC_EXCLUDE` | — | Newline-separated exclude patterns applied to every directory, in addition to `RESTIC_EXCLUDE_<name>`. |
 | `RESTIC_KEEP_WITHIN` | `1d` | Keep all snapshots within this period. |
 | `RESTIC_KEEP_WITHIN_HOURLY` | `7d` | Keep the latest snapshot of each hour within this period. |
@@ -122,17 +126,17 @@ The image is Alpine Linux with `restic`, `curl`, `jq`, and `tini` installed. `ti
 ### Startup
 
 1. Health state is reset (`.health` is removed, `.health_errors/` is emptied).
-2. Every subdirectory is checked for its required `RESTIC_REPOSITORY_<name>` and `RESTIC_PASSWORD_<name>` variables. If any are missing, the container exits before touching any data.
+2. Every subdirectory is checked for a valid name and for its required `RESTIC_REPOSITORY_<name>` and `RESTIC_PASSWORD_<name>` variables. If any name is invalid or any variable is missing, the container exits before touching any data.
 3. An exclude file (`exclude_<name>`) is written to the working directory for each subdirectory, combining `RESTIC_EXCLUDE` and `RESTIC_EXCLUDE_<name>`.
 
 ### Each pass
 
 For each subdirectory, one at a time:
 
-1. **Unlock / init.** `restic unlock` removes stale locks. If the repository cannot be opened, `restic init` creates it, and the directory is marked as managed.
+1. **Unlock / init.** `restic unlock` removes stale locks. If restic reports that the repository does not exist, `restic init` creates it and the directory is marked as managed. Any other error, such as a wrong password or an unreachable bucket, fails the directory without changing anything.
 2. **Decide whether to restore.** If the repository has no snapshots, there is nothing to restore and the directory is marked as managed.
 3. **Restore (first run only).** If the directory is *not* yet marked as managed, its contents are deleted and the `latest` snapshot is restored with `--verify`. The directory is then marked as managed.
-4. **Safety check.** The marker file stores the repository URL. If it does not match the current `RESTIC_REPOSITORY_<name>`, the directory is skipped with exit code 99. This prevents backing one directory's data up into another directory's repository after a configuration change.
+4. **Safety check.** The marker file stores the repository URL. If it does not match the current `RESTIC_REPOSITORY_<name>`, the directory is skipped with exit code 99. Steps 1 and 2 write the current URL into the marker, so this check only stops a directory from switching to a repository that already has snapshots. See [Changing a directory's repository](#changing-a-directorys-repository).
 5. **Backup.** `restic backup` runs on the directory, excluding the marker file and the configured patterns.
 6. **Retention.** `restic forget` applies the `keep-within` policy, then `restic prune --repack-small` reclaims space.
 
@@ -152,6 +156,13 @@ The marker file (`.restic_repo` by default) is what makes restores happen exactl
 
 To force a fresh restore, stop any services using the directory, delete `.restic_repo`, and restart the container.
 
+### Changing a directory's repository
+
+What happens when you change `RESTIC_REPOSITORY_<name>` for a directory that already has a marker depends on the new repository:
+
+- **It doesn't exist yet, or it has no snapshots.** The directory switches to it: the marker is updated, the log says `marker pointed to a different repo, switching to the configured repo`, and the next backup is a full one. The old repository is left as it is and no longer gets backups or retention cleanup. A typo in the URL creates a new repository the same way, so check the log after changing it.
+- **It already has snapshots.** The directory is skipped with a `repo mismatch` error. This stops one directory's data from being mixed into another directory's repository. If the switch is intentional (for example, you copied the repository to a new bucket), write the new URL into `.restic_repo`. Don't delete the marker instead: the directory would then be wiped and restored from the new repository.
+
 ### Health check
 
 The Docker health check ([`run-health.sh`](scripts/run-health.sh)) runs every 30 seconds and reports the container as healthy only when:
@@ -159,7 +170,7 @@ The Docker health check ([`run-health.sh`](scripts/run-health.sh)) runs every 30
 - `.health` was touched within the last `INTERVAL / 60 + HEALTH_TIMEOUT` minutes, and
 - `.health_errors/` is empty (every directory succeeded on its most recent attempt).
 
-The container reports unhealthy until the first pass completes.
+Until the first pass completes, Docker shows the container as `starting`. It changes to `unhealthy` after 9 failed checks (about 4.5 minutes), so a long first restore is reported as unhealthy until it finishes.
 
 ## License
 
