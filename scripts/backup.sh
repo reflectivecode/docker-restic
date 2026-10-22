@@ -9,6 +9,14 @@ init_only=${3}      # argument 2, required
 
 echo "[i] [${directory_name}] processing directory"
 
+# directory name is used to build variable names, which are passed to eval
+case "${directory_name}" in
+  ''|[0-9]*|*[!A-Za-z0-9_]*)
+    echo "[e] [${directory_name}] invalid directory name, only letters, digits, and underscores are allowed"
+    exit 1
+    ;;
+esac
+
 directory_path="${base_dir}/${directory_name}"
 exclude_file="${base_dir}/exclude_${directory_name}"
 
