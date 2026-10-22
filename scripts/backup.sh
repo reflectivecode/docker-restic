@@ -86,8 +86,7 @@ fi
 
 if [ ! -f ${IDEMPOTENCE_FLAG} ]; then
   echo "[i] [${directory_name}] delete local data before restore"
-  rm -rf *
-  find . -type f -maxdepth 1 -name '.*' -exec rm -f {} +
+  find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
   echo "[i] [${directory_name}] delete complete"
 
   echo "[i] [${directory_name}] restore latest snapshot and verify"
