@@ -90,6 +90,10 @@ EXITCODE=0
 restic unlock --quiet || EXITCODE=$?
 if [ "${EXITCODE}" -eq "0" ]; then
   echo "[i] [${directory_name}] existing repo found"
+elif [ "${EXITCODE}" -ne "10" ]; then
+  # 10 is restic's exit code for "repository does not exist"
+  echo "[e] [${directory_name}] unable to open repo, exit code ${EXITCODE}"
+  exit "${EXITCODE}"
 else
   echo "[i] [${directory_name}] existing repo NOT found"
   echo "[i] [${directory_name}] creating repo"
