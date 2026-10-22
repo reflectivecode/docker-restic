@@ -12,7 +12,7 @@ echo "[i] [${directory_name}] processing directory"
 # directory name is used to build variable names, which are passed to eval
 case "${directory_name}" in
   ''|[0-9]*|*[!A-Za-z0-9_]*)
-    echo "[e] [${directory_name}] invalid directory name, only letters, digits, and underscores are allowed"
+    echo "[e] [${directory_name}] invalid directory name, must start with a letter or underscore and contain only letters, digits, and underscores"
     exit 1
     ;;
 esac
@@ -63,6 +63,19 @@ export RESTIC_PASSWORD="${password}"
 
 cd "${directory_path}"
 
+# record the configured repo in the marker file
+write_flag() {
+  if [ -f "${IDEMPOTENCE_FLAG}" ] && [ "$(cat "${IDEMPOTENCE_FLAG}")" != "${RESTIC_REPOSITORY}" ]; then
+    echo "[i] [${directory_name}] marker pointed to a different repo, switching to the configured repo"
+  else
+    echo "[i] [${directory_name}] recording configured repo in marker"
+  fi
+  touch "${IDEMPOTENCE_FLAG}"
+  chown root:root "${IDEMPOTENCE_FLAG}"
+  chmod 600 "${IDEMPOTENCE_FLAG}"
+  printf "%s" "${RESTIC_REPOSITORY}" > "${IDEMPOTENCE_FLAG}"
+}
+
 echo "[i] [${directory_name}] remove stale locks"
 EXITCODE=0
 restic unlock --quiet || EXITCODE=$?
@@ -77,10 +90,7 @@ else
   echo "[i] [${directory_name}] creating repo"
   restic init --cleanup-cache
   echo "[i] [${directory_name}] repo created"
-  touch "${IDEMPOTENCE_FLAG}"
-  chown root:root "${IDEMPOTENCE_FLAG}"
-  chmod 600 "${IDEMPOTENCE_FLAG}"
-  printf "%s" "${RESTIC_REPOSITORY}" > "${IDEMPOTENCE_FLAG}"
+  write_flag
 fi
 
 echo "[i] [${directory_name}] check for existing snapshots"
@@ -88,10 +98,7 @@ snapshot_count=$(restic snapshots --group-by '' --json latest | jq length)
 
 if [ "${snapshot_count}" -eq "0" ]; then
   echo "[i] [${directory_name}] no snapshots, skipping restore"
-  touch "${IDEMPOTENCE_FLAG}"
-  chown root:root "${IDEMPOTENCE_FLAG}"
-  chmod 600 "${IDEMPOTENCE_FLAG}"
-  printf "%s" "${RESTIC_REPOSITORY}" > "${IDEMPOTENCE_FLAG}"
+  write_flag
 else
   echo "[i] [${directory_name}] snapshots found"
 fi
@@ -104,26 +111,23 @@ if [ ! -f ${IDEMPOTENCE_FLAG} ]; then
   echo "[i] [${directory_name}] restore latest snapshot and verify"
   restic restore latest --verify --target .
   echo "[i] [${directory_name}] restore success"
-  touch "${IDEMPOTENCE_FLAG}"
-  chown root:root "${IDEMPOTENCE_FLAG}"
-  chmod 600 "${IDEMPOTENCE_FLAG}"
-  printf "%s" "${RESTIC_REPOSITORY}" > "${IDEMPOTENCE_FLAG}"
+  write_flag
 fi
 
-echo "[i] [${directory_name}] verifying repo matches local directory"
+echo "[i] [${directory_name}] verifying marker matches configured repo"
 local_repo=$(cat "${IDEMPOTENCE_FLAG}")
 if [ "${local_repo}" != "${RESTIC_REPOSITORY}" ]; then
-  echo "[i] [${directory_name}] remote repo ${RESTIC_REPOSITORY}"
-  echo "[i] [${directory_name}] local  repo ${local_repo}"
-  echo "[e] [${directory_name}] Repository mismatch. Exiting."
+  echo "[i] [${directory_name}] configured repo (${repository_var}) ${RESTIC_REPOSITORY}"
+  echo "[i] [${directory_name}] marker repo (${IDEMPOTENCE_FLAG}) ${local_repo}"
+  echo "[e] [${directory_name}] repo mismatch, skipping this directory. Fix ${repository_var} or update ${IDEMPOTENCE_FLAG}"
   exit 99
 fi
 
 echo "[i] [${directory_name}] backing up"
 restic backup --quiet --group-by '' --exclude "${IDEMPOTENCE_FLAG}" --exclude-file "${exclude_file}" --exclude-caches .
 
-echo "[i] [${directory_name}] remove old backups"
+echo "[i] [${directory_name}] forget snapshots outside the retention policy"
 restic forget --quiet --group-by '' --keep-within "${keep_within}" --keep-within-hourly "${keep_within_hourly}" --keep-within-daily "${keep_within_daily}"
 
-echo "[i] [${directory_name}] prune"
+echo "[i] [${directory_name}] prune unreferenced data"
 restic prune --quiet --repack-small --cleanup-cache

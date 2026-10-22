@@ -36,7 +36,7 @@ do
       echo "[i] [${directory_name}] complete, time elapsed: ${backup_seconds}s"
       rm -f "${base_dir}/${HEALTH_ERRORS}/${directory_name}"
     else
-      echo "[i] [${directory_name}] failed with exit code ${EXITCODE}, time elapsed: ${backup_seconds}s"
+      echo "[e] [${directory_name}] failed with exit code ${EXITCODE}, time elapsed: ${backup_seconds}s"
       touch "${base_dir}/${HEALTH_ERRORS}/${directory_name}"
     fi
   done
@@ -51,7 +51,7 @@ do
   if [[ "${PUSH_URL:-}" ]]; then
     loop_ms=$((1000*(end_loop-start_loop)))
     url="${PUSH_URL}&time=${loop_ms}"
-    echo "[i] pinging push URL with interval ${loop_ms}"
+    echo "[i] pinging push URL, pass took ${loop_ms}ms"
     curl --silent --show-error --location "${url}" || true
     echo ""
   fi
