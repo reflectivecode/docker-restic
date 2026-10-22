@@ -63,28 +63,6 @@ export RESTIC_PASSWORD="${password}"
 
 cd "${directory_path}"
 
-# record the repository this directory is backed up to, unless already recorded
-write_flag() {
-  if [ ! -f "${IDEMPOTENCE_FLAG}" ]; then
-    touch "${IDEMPOTENCE_FLAG}"
-    chown root:root "${IDEMPOTENCE_FLAG}"
-    chmod 600 "${IDEMPOTENCE_FLAG}"
-    printf "%s" "${RESTIC_REPOSITORY}" > "${IDEMPOTENCE_FLAG}"
-  fi
-}
-
-# check before touching the repo, so a changed repository is never initialized or backed up to
-if [ -f "${IDEMPOTENCE_FLAG}" ]; then
-  echo "[i] [${directory_name}] verifying repo matches local directory"
-  local_repo=$(cat "${IDEMPOTENCE_FLAG}")
-  if [ "${local_repo}" != "${RESTIC_REPOSITORY}" ]; then
-    echo "[i] [${directory_name}] remote repo ${RESTIC_REPOSITORY}"
-    echo "[i] [${directory_name}] local  repo ${local_repo}"
-    echo "[e] [${directory_name}] Repository mismatch. Exiting."
-    exit 99
-  fi
-fi
-
 echo "[i] [${directory_name}] remove stale locks"
 EXITCODE=0
 restic unlock --quiet || EXITCODE=$?
@@ -99,7 +77,10 @@ else
   echo "[i] [${directory_name}] creating repo"
   restic init --cleanup-cache
   echo "[i] [${directory_name}] repo created"
-  write_flag
+  touch "${IDEMPOTENCE_FLAG}"
+  chown root:root "${IDEMPOTENCE_FLAG}"
+  chmod 600 "${IDEMPOTENCE_FLAG}"
+  printf "%s" "${RESTIC_REPOSITORY}" > "${IDEMPOTENCE_FLAG}"
 fi
 
 echo "[i] [${directory_name}] check for existing snapshots"
@@ -107,7 +88,10 @@ snapshot_count=$(restic snapshots --group-by '' --json latest | jq length)
 
 if [ "${snapshot_count}" -eq "0" ]; then
   echo "[i] [${directory_name}] no snapshots, skipping restore"
-  write_flag
+  touch "${IDEMPOTENCE_FLAG}"
+  chown root:root "${IDEMPOTENCE_FLAG}"
+  chmod 600 "${IDEMPOTENCE_FLAG}"
+  printf "%s" "${RESTIC_REPOSITORY}" > "${IDEMPOTENCE_FLAG}"
 else
   echo "[i] [${directory_name}] snapshots found"
 fi
@@ -120,7 +104,19 @@ if [ ! -f ${IDEMPOTENCE_FLAG} ]; then
   echo "[i] [${directory_name}] restore latest snapshot and verify"
   restic restore latest --verify --target .
   echo "[i] [${directory_name}] restore success"
-  write_flag
+  touch "${IDEMPOTENCE_FLAG}"
+  chown root:root "${IDEMPOTENCE_FLAG}"
+  chmod 600 "${IDEMPOTENCE_FLAG}"
+  printf "%s" "${RESTIC_REPOSITORY}" > "${IDEMPOTENCE_FLAG}"
+fi
+
+echo "[i] [${directory_name}] verifying repo matches local directory"
+local_repo=$(cat "${IDEMPOTENCE_FLAG}")
+if [ "${local_repo}" != "${RESTIC_REPOSITORY}" ]; then
+  echo "[i] [${directory_name}] remote repo ${RESTIC_REPOSITORY}"
+  echo "[i] [${directory_name}] local  repo ${local_repo}"
+  echo "[e] [${directory_name}] Repository mismatch. Exiting."
+  exit 99
 fi
 
 echo "[i] [${directory_name}] backing up"
