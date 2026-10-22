@@ -3,12 +3,16 @@ FROM alpine:3.24
 # required environment variables
 #   AWS_ACCESS_KEY_ID
 #   AWS_SECRET_ACCESS_KEY
-#   RESTIC_REPOSITORY
-#   RESTIC_PASSWORD
+#   RESTIC_REPOSITORY_<directory>
+#   RESTIC_PASSWORD_<directory>
 
 # optional environment variables
 #   PUSH_URL
 #   RESTIC_EXCLUDE
+#   RESTIC_EXCLUDE_<directory>
+#   RESTIC_KEEP_WITHIN_<directory>
+#   RESTIC_KEEP_WITHIN_HOURLY_<directory>
+#   RESTIC_KEEP_WITHIN_DAILY_<directory>
 
 ENV HEALTH_TIMEOUT=5 \
     HEALTH_FLAG=.health \
