@@ -21,7 +21,9 @@ ENV HEALTH_TIMEOUT=5 \
     RESTIC_COMPRESSION=max
 
 RUN set -x \
+ && apk upgrade --no-cache \
  && apk add --no-cache \
+    ca-certificates \
     curl \
     jq \
     restic \
