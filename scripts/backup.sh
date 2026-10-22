@@ -44,7 +44,7 @@ fi
 if [ "${init_only}" -eq "1" ]; then
   # prepare exclude files
   echo "${RESTIC_EXCLUDE:-}" > "${exclude_file}"
-  echo "${exclude:-}" > "${exclude_file}"
+  echo "${exclude:-}" >> "${exclude_file}"
   chown root:root "${exclude_file}"
   chmod 600 "${exclude_file}"
   exit 0
