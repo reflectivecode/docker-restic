@@ -21,6 +21,7 @@ while true
 do
   echo "[i] beginning backups/restores"
   start_loop=$(date +%s)
+  failed_count=0
 
   cd "${base_dir}"
   for directory_name in */ ; do
@@ -38,6 +39,7 @@ do
     else
       echo "[e] [${directory_name}] failed with exit code ${EXITCODE}, time elapsed: ${backup_seconds}s"
       touch "${base_dir}/${HEALTH_ERRORS}/${directory_name}"
+      failed_count=$((failed_count+1))
     fi
   done
 
@@ -56,7 +58,13 @@ do
     echo ""
   fi
 
-  if [ "${INTERVAL}" = "-1" ]; then exit 0; fi
+  if [ "${INTERVAL}" = "-1" ]; then
+    if [ "${failed_count}" -ne "0" ]; then
+      echo "[e] ${failed_count} directories failed, exiting with error"
+      exit 1
+    fi
+    exit 0
+  fi
   echo "[i] sleeping ${INTERVAL}s"
   sleep ${INTERVAL}
 done
