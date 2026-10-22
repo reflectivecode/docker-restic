@@ -31,6 +31,8 @@ RUN set -x \
 
 COPY scripts /usr/local/bin/
 
+WORKDIR /data
+
 ENTRYPOINT ["/sbin/tini", "--"]
 
 CMD ["run-root.sh"]
